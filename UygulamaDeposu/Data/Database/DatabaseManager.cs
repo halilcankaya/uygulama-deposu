@@ -1,0 +1,319 @@
+﻿using System;
+using System.IO;
+using System.Data.SQLite;
+
+namespace UygulamaDeposu.Data.Database
+{
+    public static class DatabaseManager
+    {
+        private const int CurrentSchemaVersion = 1;
+
+        // Ana dizinler
+        public static string RootDirectory { get; private set; }
+        public static string DatabaseDirectory { get; private set; }
+        public static string DatabasePath { get; private set; }
+
+        // Resim dizinleri
+        public static string ImagesDirectory { get; private set; }
+        public static string ApplicationImagesDirectory { get; private set; }
+        public static string WindowsImagesDirectory { get; private set; }
+
+        // Dizinleri hazırla
+        static DatabaseManager()
+        {
+            RootDirectory = Path.Combine(
+                Environment.GetFolderPath(
+                    Environment.SpecialFolder.LocalApplicationData),
+                "UygulamaDeposu"
+            );
+
+            DatabaseDirectory = Path.Combine(
+                RootDirectory,
+                "Data"
+            );
+
+            DatabasePath = Path.Combine(
+                DatabaseDirectory,
+                "UygulamaDeposu.db"
+            );
+
+            ImagesDirectory = Path.Combine(
+                RootDirectory,
+                "Images"
+            );
+
+            ApplicationImagesDirectory = Path.Combine(
+                ImagesDirectory,
+                "Applications"
+            );
+
+            WindowsImagesDirectory = Path.Combine(
+                ImagesDirectory,
+                "Windows"
+            );
+        }
+
+        // Veritabanını ilk kez oluşturur ve hazırlar.
+        public static void Initialize()
+        {
+            Directory.CreateDirectory(DatabaseDirectory);
+            Directory.CreateDirectory(ApplicationImagesDirectory);
+            Directory.CreateDirectory(WindowsImagesDirectory);
+
+            using (SQLiteConnection connection = OpenConnection())
+            {
+                // WAL modunu etkinleştir.
+                using (SQLiteCommand command = connection.CreateCommand())
+                {
+                    command.CommandText = "PRAGMA journal_mode = WAL;";
+                    command.ExecuteScalar();
+                }
+
+                // Veritabanı şema sürümünü kontrol et.
+                int schemaVersion = GetSchemaVersion(connection);
+
+                if (schemaVersion > CurrentSchemaVersion)
+                {
+                    throw new InvalidOperationException(
+                        "Veritabanı sürümü uygulama sürümünden daha yeni."
+                    );
+                }
+
+                // İlk şemayı oluştur.
+                if (schemaVersion < 1)
+                {
+                    CreateSchemaVersion1(connection);
+                }
+            }
+        }
+
+        // Veritabanı bağlantısı açar.
+        public static SQLiteConnection OpenConnection()
+        {
+            Directory.CreateDirectory(DatabaseDirectory);
+
+            string connectionString =
+                "Data Source=\"" + DatabasePath +
+                "\";Version=3;Pooling=True;";
+
+            SQLiteConnection connection =
+                new SQLiteConnection(connectionString);
+
+            try
+            {
+                connection.Open();
+
+                using (SQLiteCommand command = connection.CreateCommand())
+                {
+                    // Foreign Key desteğini etkinleştir.
+                    command.CommandText = "PRAGMA foreign_keys = ON;";
+                    command.ExecuteNonQuery();
+
+                    // Bekleme süresini belirle.
+                    command.CommandText = "PRAGMA busy_timeout = 5000;";
+                    command.ExecuteNonQuery();
+
+                    // Normal senkronizasyon modunu etkinleştir.
+                    command.CommandText = "PRAGMA synchronous = NORMAL;";
+                    command.ExecuteNonQuery();
+                }
+
+                return connection;
+            }
+            catch
+            {
+                connection.Dispose();
+                throw;
+            }
+        }
+
+        // Veritabanı şema sürümünü okur.
+        private static int GetSchemaVersion(
+            SQLiteConnection connection)
+        {
+            using (SQLiteCommand command = connection.CreateCommand())
+            {
+                command.CommandText = "PRAGMA user_version;";
+
+                return Convert.ToInt32(
+                    command.ExecuteScalar()
+                );
+            }
+        }
+
+        // İlk veritabanı tablolarını oluşturur.
+        private static void CreateSchemaVersion1(
+            SQLiteConnection connection)
+        {
+            using (SQLiteTransaction transaction =
+                connection.BeginTransaction())
+            {
+                // Applications tablosu
+                ExecuteNonQuery(connection, transaction, @"
+                    CREATE TABLE IF NOT EXISTS Applications
+                    (
+                        ApplicationId INTEGER PRIMARY KEY AUTOINCREMENT,
+
+                        Name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+
+                        InstallMethod TEXT NOT NULL
+                            CHECK (InstallMethod IN ('Winget', 'Browser')),
+
+                        WingetId TEXT NULL,
+
+                        DownloadUrl TEXT NULL,
+
+                        LogoFileName TEXT NOT NULL,
+
+                        IsEnabled INTEGER NOT NULL DEFAULT 1
+                            CHECK (IsEnabled IN (0, 1)),
+
+                        IsBuiltIn INTEGER NOT NULL DEFAULT 0
+                            CHECK (IsBuiltIn IN (0, 1)),
+
+                        CreatedAtUtc TEXT NOT NULL
+                            DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+
+                        UpdatedAtUtc TEXT NOT NULL
+                            DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+
+                        CHECK
+                        (
+                            (
+                                InstallMethod = 'Winget'
+                                AND length(trim(ifnull(WingetId, ''))) > 0
+                                AND DownloadUrl IS NULL
+                            )
+                            OR
+                            (
+                                InstallMethod = 'Browser'
+                                AND length(trim(ifnull(DownloadUrl, ''))) > 0
+                                AND WingetId IS NULL
+                            )
+                        )
+                    );
+                ");
+
+                // Winget kimliği benzersiz olmalı.
+                ExecuteNonQuery(connection, transaction, @"
+                    CREATE UNIQUE INDEX IF NOT EXISTS
+                    IX_Applications_WingetId
+                    ON Applications(WingetId)
+                    WHERE InstallMethod = 'Winget';
+                ");
+
+                // İndirme adresi benzersiz olmalı.
+                ExecuteNonQuery(connection, transaction, @"
+                    CREATE UNIQUE INDEX IF NOT EXISTS
+                    IX_Applications_DownloadUrl
+                    ON Applications(DownloadUrl)
+                    WHERE InstallMethod = 'Browser';
+                ");
+
+                // WindowsVersions tablosu
+                ExecuteNonQuery(connection, transaction, @"
+                    CREATE TABLE IF NOT EXISTS WindowsVersions
+                    (
+                        WindowsVersionId INTEGER PRIMARY KEY AUTOINCREMENT,
+
+                        Name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+
+                        DownloadUrl TEXT NOT NULL,
+
+                        LogoFileName TEXT NOT NULL,
+
+                        IsEnabled INTEGER NOT NULL DEFAULT 1
+                            CHECK (IsEnabled IN (0, 1)),
+
+                        IsBuiltIn INTEGER NOT NULL DEFAULT 0
+                            CHECK (IsBuiltIn IN (0, 1)),
+
+                        CreatedAtUtc TEXT NOT NULL
+                            DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+
+                        UpdatedAtUtc TEXT NOT NULL
+                            DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                    );
+                ");
+
+                // LocalSettings tablosu
+                ExecuteNonQuery(connection, transaction, @"
+                    CREATE TABLE IF NOT EXISTS LocalSettings
+                    (
+                        SettingKey TEXT PRIMARY KEY COLLATE NOCASE,
+
+                        SettingValue TEXT NULL,
+
+                        UpdatedAtUtc TEXT NOT NULL
+                            DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                    );
+                ");
+
+                // ActivityHistory tablosu
+                ExecuteNonQuery(connection, transaction, @"
+                    CREATE TABLE IF NOT EXISTS ActivityHistory
+                    (
+                        HistoryId INTEGER PRIMARY KEY AUTOINCREMENT,
+
+                        ItemType TEXT NOT NULL,
+
+                        ItemName TEXT NOT NULL,
+
+                        ActionType TEXT NOT NULL,
+
+                        Status TEXT NOT NULL,
+
+                        Details TEXT NULL,
+
+                        CreatedAtUtc TEXT NOT NULL
+                            DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                    );
+                ");
+
+                // Geçmiş tablosu için indeks.
+                ExecuteNonQuery(connection, transaction, @"
+                    CREATE INDEX IF NOT EXISTS
+                    IX_ActivityHistory_CreatedAtUtc
+                    ON ActivityHistory(CreatedAtUtc);
+                ");
+
+                // Şema sürümünü kaydet.
+                ExecuteNonQuery(connection, transaction,
+                    "PRAGMA user_version = 1;");
+
+                transaction.Commit();
+            }
+        }
+
+        // SQL komutlarını güvenli şekilde çalıştırır.
+        private static void ExecuteNonQuery(
+            SQLiteConnection connection,
+            SQLiteTransaction transaction,
+            string sql)
+        {
+            using (SQLiteCommand command = connection.CreateCommand())
+            {
+                command.CommandText = sql;
+                command.Transaction = transaction;
+
+                command.ExecuteNonQuery();
+            }
+        }
+
+        // SQLite motorunun sürümünü kontrol eder.
+        public static string GetSQLiteVersion()
+        {
+            using (SQLiteConnection connection = OpenConnection())
+            {
+                using (SQLiteCommand command = connection.CreateCommand())
+                {
+                    command.CommandText = "SELECT sqlite_version();";
+
+                    return Convert.ToString(
+                        command.ExecuteScalar()
+                    );
+                }
+            }
+        }
+    }
+}
