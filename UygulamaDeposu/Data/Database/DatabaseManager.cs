@@ -7,7 +7,7 @@ namespace UygulamaDeposu.Data.Database
 {
     public static class DatabaseManager
     {
-        private const int CurrentSchemaVersion = 2;
+        private const int CurrentSchemaVersion = 3;
 
         // Ana dizinler
         public static string RootDirectory { get; private set; }
@@ -54,7 +54,10 @@ namespace UygulamaDeposu.Data.Database
             );
         }
 
-        // Veritabanını oluşturur ve günceller.
+        // =========================================
+        // VERİTABANINI OLUŞTUR VE GÜNCELLE
+        // =========================================
+
         public static void Initialize()
         {
             Directory.CreateDirectory(DatabaseDirectory);
@@ -94,6 +97,13 @@ namespace UygulamaDeposu.Data.Database
                     schemaVersion = 2;
                 }
 
+                // Veritabanını üçüncü sürüme yükselt.
+                if (schemaVersion == 2)
+                {
+                    MigrateToVersion3(connection);
+                    schemaVersion = 3;
+                }
+
                 // Son sürüm kontrolü.
                 if (schemaVersion != CurrentSchemaVersion)
                 {
@@ -104,7 +114,10 @@ namespace UygulamaDeposu.Data.Database
             }
         }
 
-        // SQLite bağlantısı açar.
+        // =========================================
+        // SQLITE BAĞLANTISI
+        // =========================================
+
         public static SQLiteConnection OpenConnection()
         {
             Directory.CreateDirectory(DatabaseDirectory);
@@ -150,7 +163,10 @@ namespace UygulamaDeposu.Data.Database
             }
         }
 
-        // Veritabanı sürümünü okur.
+        // =========================================
+        // VERİTABANI SÜRÜMÜNÜ OKU
+        // =========================================
+
         private static int GetSchemaVersion(
             SQLiteConnection connection)
         {
@@ -164,7 +180,11 @@ namespace UygulamaDeposu.Data.Database
             }
         }
 
-        // İlk veritabanı tablolarını oluşturur.
+        // =========================================
+        // İLK VERİTABANI TABLOLARINI OLUŞTUR
+        // ŞEMA SÜRÜMÜ 1
+        // =========================================
+
         private static void CreateSchemaVersion1(
             SQLiteConnection connection)
         {
@@ -311,7 +331,11 @@ namespace UygulamaDeposu.Data.Database
             }
         }
 
-        // İkinci sürüm veritabanı güncellemesi.
+        // =========================================
+        // VERİTABANI GÜNCELLEMESİ
+        // ŞEMA SÜRÜMÜ 2
+        // =========================================
+
         private static void MigrateToVersion2(
             SQLiteConnection connection)
         {
@@ -348,7 +372,52 @@ namespace UygulamaDeposu.Data.Database
             }
         }
 
-        // SQL komutlarını transaction içerisinde çalıştırır.
+        // =========================================
+        // VERİTABANI GÜNCELLEMESİ
+        // ŞEMA SÜRÜMÜ 3
+        // =========================================
+
+        private static void MigrateToVersion3(
+            SQLiteConnection connection)
+        {
+            using (SQLiteTransaction transaction =
+                connection.BeginTransaction())
+            {
+                // Uygulama kategorisi.
+                // Önceden eklenmiş kayıtlar "Diğer" kategorisine atanır.
+                ExecuteNonQuery(connection, transaction, @"
+                    ALTER TABLE Applications
+                    ADD COLUMN Category TEXT NOT NULL DEFAULT 'Diğer';
+                ");
+
+                // Uygulama açıklaması.
+                ExecuteNonQuery(connection, transaction, @"
+                    ALTER TABLE Applications
+                    ADD COLUMN Description TEXT NULL;
+                ");
+
+                // Kategori aramalarını hızlandıran indeks.
+                ExecuteNonQuery(connection, transaction, @"
+                    CREATE INDEX IF NOT EXISTS
+                    IX_Applications_Category
+                    ON Applications(Category);
+                ");
+
+                // Şema sürümünü güncelle.
+                ExecuteNonQuery(
+                    connection,
+                    transaction,
+                    "PRAGMA user_version = 3;"
+                );
+
+                transaction.Commit();
+            }
+        }
+
+        // =========================================
+        // SQL KOMUTLARINI TRANSACTION İÇİNDE ÇALIŞTIR
+        // =========================================
+
         private static void ExecuteNonQuery(
             SQLiteConnection connection,
             SQLiteTransaction transaction,
@@ -363,7 +432,10 @@ namespace UygulamaDeposu.Data.Database
             }
         }
 
-        // SQLite motorunun sürümünü döndürür.
+        // =========================================
+        // SQLITE MOTOR SÜRÜMÜ
+        // =========================================
+
         public static string GetSQLiteVersion()
         {
             using (SQLiteConnection connection = OpenConnection())
