@@ -4,8 +4,10 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 using UygulamaDeposu.Data.Database;
@@ -58,11 +60,31 @@ namespace UygulamaDeposu.Pages
         private FlowLayoutPanel flpApplications;
 
         // =========================================
+        // ÖZEL COMBOBOX OKU
+        // =========================================
+
+        private Panel _categoryArrowOverlay;
+
+        // =========================================
         // EVENT
         // =========================================
 
         public event EventHandler<ApplicationActionRequestedEventArgs>
             ApplicationActionRequested;
+
+        // =========================================
+        // WINDOWS YEREL TEMA API'Sİ
+        // =========================================
+
+        [DllImport(
+            "uxtheme.dll",
+            CharSet = CharSet.Unicode,
+            ExactSpelling = true)]
+        private static extern int SetWindowTheme(
+            IntPtr hWnd,
+            string pszSubAppName,
+            string pszSubIdList
+        );
 
         // =========================================
         // CONSTRUCTOR
@@ -89,9 +111,13 @@ namespace UygulamaDeposu.Pages
 
             ConnectEvents();
 
+            ConfigureCategoryArrowOverlay();
+
             ApplyTheme(darkTheme);
 
             RefreshApplications();
+
+            UpdateCategoryArrowOverlay();
         }
 
         // =========================================
@@ -301,8 +327,8 @@ namespace UygulamaDeposu.Pages
                 Dock = DockStyle.Fill,
                 Font = new Font("Segoe UI", 9.5F),
                 Text = SearchPlaceholder,
-                BorderStyle = BorderStyle.FixedSingle,
-                Margin = new Padding(0, 2, 8, 2)
+                BorderStyle = BorderStyle.None,
+                Margin = new Padding(1, 2, 8, 2)
             };
 
             _isSearchPlaceholder = true;
@@ -320,7 +346,12 @@ namespace UygulamaDeposu.Pages
                 Dock = DockStyle.Fill,
                 Font = new Font("Segoe UI", 9F),
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Margin = new Padding(0, 1, 8, 1)
+                DrawMode = DrawMode.OwnerDrawFixed,
+                FlatStyle = FlatStyle.Flat,
+                ItemHeight = 24,
+                IntegralHeight = false,
+                DropDownHeight = 240,
+                Margin = new Padding(1, 1, 8, 1)
             };
 
             cmbCategory.Items.Add("Tüm Kategoriler");
@@ -396,11 +427,471 @@ namespace UygulamaDeposu.Pages
             txtSearch.TextChanged +=
                 TxtSearch_TextChanged;
 
+            txtSearch.Enter += FilterControl_FocusChanged;
+            txtSearch.Leave += FilterControl_FocusChanged;
+
             cmbCategory.SelectedIndexChanged +=
                 CmbCategory_SelectedIndexChanged;
 
+            cmbCategory.DrawItem +=
+                CmbCategory_DrawItem;
+
+            cmbCategory.Enter += FilterControl_FocusChanged;
+            cmbCategory.Leave += FilterControl_FocusChanged;
+
+            cmbCategory.DropDown +=
+                CmbCategory_DropDown;
+
+            cmbCategory.DropDownClosed +=
+                CmbCategory_DropDownClosed;
+
+            cmbCategory.SizeChanged +=
+                FilterLayout_SizeChanged;
+
+            cmbCategory.LocationChanged +=
+                FilterLayout_SizeChanged;
+
             flpApplications.SizeChanged +=
                 FlpApplications_SizeChanged;
+
+            _filterLayout.Paint +=
+                FilterLayout_Paint;
+
+            _filterLayout.SizeChanged +=
+                FilterLayout_SizeChanged;
+
+            _filterPanel.SizeChanged +=
+                FilterLayout_SizeChanged;
+
+            _mainLayout.Layout +=
+                MainLayout_Layout;
+
+            SizeChanged +=
+                FilterLayout_SizeChanged;
+
+            VisibleChanged +=
+                ApplicationsPage_VisibleChanged;
+
+            HandleCreated +=
+                ApplicationsPage_HandleCreated;
+        }
+
+        // =========================================
+        // KATEGORİ OK PANELİNİ OLUŞTUR
+        // =========================================
+
+        private void ConfigureCategoryArrowOverlay()
+        {
+            _categoryArrowOverlay = new Panel
+            {
+                Name = "pnlApplicationsCategoryArrow",
+                Visible = false,
+                Cursor = Cursors.Hand,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty,
+                TabStop = false
+            };
+
+            EnableDoubleBuffering(_categoryArrowOverlay);
+
+            _categoryArrowOverlay.Paint +=
+                CategoryArrowOverlay_Paint;
+
+            _categoryArrowOverlay.MouseDown +=
+                CategoryArrowOverlay_MouseDown;
+
+            // Ana formun üzerine yerleştirilir.
+            // ComboBox başka bir panele taşınmaz.
+            Controls.Add(_categoryArrowOverlay);
+
+            _categoryArrowOverlay.BringToFront();
+
+            UpdateCategoryArrowOverlay();
+        }
+
+        // =========================================
+        // KATEGORİ OKUNUN KONUMUNU GÜNCELLE
+        // =========================================
+
+        private void UpdateCategoryArrowOverlay()
+        {
+            if (_categoryArrowOverlay == null ||
+                _categoryArrowOverlay.IsDisposed ||
+                cmbCategory == null ||
+                cmbCategory.IsDisposed)
+            {
+                return;
+            }
+
+            if (!Visible ||
+                !cmbCategory.Visible ||
+                !IsHandleCreated ||
+                !cmbCategory.IsHandleCreated ||
+                cmbCategory.Parent == null)
+            {
+                _categoryArrowOverlay.Visible = false;
+                return;
+            }
+
+            try
+            {
+                Rectangle screenBounds =
+                    cmbCategory.RectangleToScreen(
+                        cmbCategory.ClientRectangle
+                    );
+
+                Rectangle pageBounds =
+                    RectangleToClient(screenBounds);
+
+                int arrowWidth = Math.Min(
+                    25,
+                    Math.Max(20, cmbCategory.Width / 5)
+                );
+
+                int arrowHeight =
+                    Math.Max(1, cmbCategory.Height - 2);
+
+                _categoryArrowOverlay.Bounds = new Rectangle(
+                    pageBounds.Right - arrowWidth - 1,
+                    pageBounds.Top + 1,
+                    arrowWidth,
+                    arrowHeight
+                );
+
+                _categoryArrowOverlay.Visible = true;
+
+                _categoryArrowOverlay.BringToFront();
+
+                _categoryArrowOverlay.Invalidate();
+            }
+            catch
+            {
+                _categoryArrowOverlay.Visible = false;
+            }
+        }
+
+        // =========================================
+        // YERLEŞİM DEĞİŞİKLİKLERİ
+        // =========================================
+
+        private void FilterLayout_SizeChanged(
+            object sender,
+            EventArgs e)
+        {
+            UpdateCategoryArrowOverlay();
+
+            if (_filterLayout != null &&
+                !_filterLayout.IsDisposed)
+            {
+                _filterLayout.Invalidate();
+            }
+        }
+
+        private void MainLayout_Layout(
+            object sender,
+            LayoutEventArgs e)
+        {
+            UpdateCategoryArrowOverlay();
+        }
+
+        private void ApplicationsPage_VisibleChanged(
+            object sender,
+            EventArgs e)
+        {
+            UpdateCategoryArrowOverlay();
+        }
+
+        private void ApplicationsPage_HandleCreated(
+            object sender,
+            EventArgs e)
+        {
+            UpdateCategoryArrowOverlay();
+        }
+
+        // =========================================
+        // FİLTRE KENARLIĞI ÇİZİMİ
+        // =========================================
+
+        private void FilterLayout_Paint(
+            object sender,
+            PaintEventArgs e)
+        {
+            DrawFilterBorder(
+                e.Graphics,
+                txtSearch
+            );
+
+            DrawFilterBorder(
+                e.Graphics,
+                cmbCategory
+            );
+        }
+
+        private void DrawFilterBorder(
+            Graphics graphics,
+            Control control)
+        {
+            if (control == null ||
+                control.IsDisposed ||
+                control.Parent != _filterLayout ||
+                !control.Visible)
+            {
+                return;
+            }
+
+            Rectangle bounds = control.Bounds;
+
+            // Kenarlık, kontrolün dışındaki küçük boşlukta çizilir.
+            bounds.Inflate(1, 1);
+
+            Color borderColor;
+
+            if (_isDarkTheme)
+            {
+                borderColor = control.Focused
+                    ? Color.FromArgb(65, 137, 220)
+                    : Color.FromArgb(65, 82, 105);
+            }
+            else
+            {
+                borderColor = control.Focused
+                    ? Color.FromArgb(25, 112, 220)
+                    : Color.FromArgb(195, 205, 218);
+            }
+
+            using (Pen pen = new Pen(borderColor, 1F))
+            {
+                graphics.DrawRectangle(
+                    pen,
+                    bounds.X,
+                    bounds.Y,
+                    Math.Max(0, bounds.Width - 1),
+                    Math.Max(0, bounds.Height - 1)
+                );
+            }
+        }
+
+        // =========================================
+        // FİLTRE ODAK DEĞİŞİMİ
+        // =========================================
+
+        private void FilterControl_FocusChanged(
+            object sender,
+            EventArgs e)
+        {
+            if (_filterLayout != null &&
+                !_filterLayout.IsDisposed)
+            {
+                _filterLayout.Invalidate();
+            }
+        }
+
+        // =========================================
+        // KATEGORİ OKUNU ÖZEL ÇİZ
+        // =========================================
+
+        private void CategoryArrowOverlay_Paint(
+            object sender,
+            PaintEventArgs e)
+        {
+            if (_categoryArrowOverlay == null)
+                return;
+
+            Graphics graphics = e.Graphics;
+
+            graphics.SmoothingMode =
+                SmoothingMode.AntiAlias;
+
+            Rectangle bounds =
+                _categoryArrowOverlay.ClientRectangle;
+
+            Color background = _isDarkTheme
+                ? Color.FromArgb(34, 47, 68)
+                : Color.FromArgb(245, 247, 250);
+
+            Color arrowColor = _isDarkTheme
+                ? Color.FromArgb(235, 241, 249)
+                : Color.FromArgb(55, 65, 80);
+
+            Color separatorColor = _isDarkTheme
+                ? Color.FromArgb(65, 82, 105)
+                : Color.FromArgb(195, 205, 218);
+
+            // Ok düğmesinin arka planı.
+            using (SolidBrush brush =
+                new SolidBrush(background))
+            {
+                graphics.FillRectangle(
+                    brush,
+                    bounds
+                );
+            }
+
+            // Ayırıcı çizgi.
+            using (Pen separator =
+                new Pen(separatorColor, 1F))
+            {
+                graphics.DrawLine(
+                    separator,
+                    0,
+                    3,
+                    0,
+                    Math.Max(3, bounds.Height - 4)
+                );
+            }
+
+            // Açılır ok.
+            float centerX = bounds.Width / 2F;
+            float centerY = bounds.Height / 2F;
+
+            PointF[] arrowPoints =
+            {
+                new PointF(centerX - 4.5F, centerY - 2F),
+                new PointF(centerX, centerY + 2.5F),
+                new PointF(centerX + 4.5F, centerY - 2F)
+            };
+
+            using (Pen arrowPen =
+                new Pen(arrowColor, 1.8F))
+            {
+                arrowPen.StartCap = LineCap.Round;
+                arrowPen.EndCap = LineCap.Round;
+                arrowPen.LineJoin = LineJoin.Round;
+
+                graphics.DrawLines(
+                    arrowPen,
+                    arrowPoints
+                );
+            }
+        }
+
+        // =========================================
+        // ÖZEL OK DÜĞMESİNE TIKLAMA
+        // =========================================
+
+        private void CategoryArrowOverlay_MouseDown(
+            object sender,
+            MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left)
+                return;
+
+            if (cmbCategory == null ||
+                cmbCategory.IsDisposed ||
+                !cmbCategory.Enabled)
+            {
+                return;
+            }
+
+            try
+            {
+                cmbCategory.Focus();
+
+                cmbCategory.DroppedDown =
+                    !cmbCategory.DroppedDown;
+            }
+            catch
+            {
+                // Normal ComboBox davranışı korunur.
+            }
+        }
+
+        private void CmbCategory_DropDown(
+            object sender,
+            EventArgs e)
+        {
+            UpdateCategoryArrowOverlay();
+        }
+
+        private void CmbCategory_DropDownClosed(
+            object sender,
+            EventArgs e)
+        {
+            UpdateCategoryArrowOverlay();
+            _filterLayout.Invalidate();
+        }
+
+        // =========================================
+        // AÇILIR KATEGORİ LİSTESİNİ ÖZEL ÇİZ
+        // =========================================
+
+        private void CmbCategory_DrawItem(
+            object sender,
+            DrawItemEventArgs e)
+        {
+            if (cmbCategory == null ||
+                cmbCategory.Items.Count == 0)
+            {
+                return;
+            }
+
+            int index = e.Index;
+
+            // Kapalı ComboBox'ın seçili metni.
+            if (index < 0)
+                index = cmbCategory.SelectedIndex;
+
+            if (index < 0 ||
+                index >= cmbCategory.Items.Count)
+            {
+                return;
+            }
+
+            bool selected =
+                e.Index >= 0 &&
+                (e.State & DrawItemState.Selected) ==
+                DrawItemState.Selected;
+
+            Color inputBackground = _isDarkTheme
+                ? Color.FromArgb(34, 47, 68)
+                : Color.White;
+
+            Color selectionBackground = _isDarkTheme
+                ? Color.FromArgb(45, 76, 115)
+                : Color.FromArgb(220, 234, 250);
+
+            Color foreground = _isDarkTheme
+                ? Color.FromArgb(235, 241, 249)
+                : Color.FromArgb(31, 48, 72);
+
+            Color background = selected
+                ? selectionBackground
+                : inputBackground;
+
+            using (SolidBrush brush =
+                new SolidBrush(background))
+            {
+                e.Graphics.FillRectangle(
+                    brush,
+                    e.Bounds
+                );
+            }
+
+            string itemText =
+                cmbCategory.Items[index].ToString();
+
+            Rectangle textBounds = e.Bounds;
+
+            textBounds.X += 8;
+            textBounds.Width -= 10;
+
+            TextRenderer.DrawText(
+                e.Graphics,
+                itemText,
+                e.Font ?? cmbCategory.Font,
+                textBounds,
+                foreground,
+                TextFormatFlags.Left |
+                TextFormatFlags.VerticalCenter |
+                TextFormatFlags.EndEllipsis |
+                TextFormatFlags.NoPrefix
+            );
+
+            if ((e.State & DrawItemState.Focus) ==
+                DrawItemState.Focus)
+            {
+                e.DrawFocusRectangle();
+            }
         }
 
         // =========================================
@@ -423,6 +914,8 @@ namespace UygulamaDeposu.Pages
             _isUpdatingSearch = false;
 
             ApplySearchTheme();
+
+            _filterLayout.Invalidate();
         }
 
         private void TxtSearch_Leave(
@@ -440,8 +933,9 @@ namespace UygulamaDeposu.Pages
 
             _isUpdatingSearch = false;
 
-            // Yer tutucu değişiminde kartlar yenilenmez.
             ApplySearchTheme();
+
+            _filterLayout.Invalidate();
         }
 
         private void TxtSearch_TextChanged(
@@ -560,6 +1054,10 @@ namespace UygulamaDeposu.Pages
                 cmbCategory.EndUpdate();
 
                 _isLoadingCategories = false;
+
+                cmbCategory.Invalidate();
+
+                UpdateCategoryArrowOverlay();
             }
         }
 
@@ -1016,7 +1514,6 @@ namespace UygulamaDeposu.Pages
 
             try
             {
-                // Güvenli dosya adı kontrolü.
                 if (Path.GetFileName(logoFileName) != logoFileName)
                     return null;
 
@@ -1028,7 +1525,6 @@ namespace UygulamaDeposu.Pages
                 if (!File.Exists(logoPath))
                     return null;
 
-                // Dosya kilidini bırakmak için kopya oluştur.
                 using (Image original = Image.FromFile(logoPath))
                 {
                     return new Bitmap(original);
@@ -1215,15 +1711,11 @@ namespace UygulamaDeposu.Pages
                 ? Color.FromArgb(164, 178, 199)
                 : Color.FromArgb(105, 122, 145);
 
-            // Panel
             Panel panel = control as Panel;
 
             if (panel != null)
-            {
                 panel.BackColor = surface;
-            }
 
-            // Label
             Label label = control as Label;
 
             if (label != null)
@@ -1247,15 +1739,11 @@ namespace UygulamaDeposu.Pages
                 }
             }
 
-            // PictureBox
             PictureBox pictureBox = control as PictureBox;
 
             if (pictureBox != null)
-            {
                 pictureBox.BackColor = surfaceAlt;
-            }
 
-            // Button
             Button button = control as Button;
 
             if (button != null)
@@ -1269,7 +1757,6 @@ namespace UygulamaDeposu.Pages
                 button.UseVisualStyleBackColor = false;
             }
 
-            // Alt kontrollerin temasını uygula.
             foreach (Control child in control.Controls)
             {
                 ApplyThemeToCard(child);
@@ -1288,6 +1775,12 @@ namespace UygulamaDeposu.Pages
                 return;
             }
 
+            txtSearch.BorderStyle = BorderStyle.None;
+
+            txtSearch.BackColor = _isDarkTheme
+                ? Color.FromArgb(34, 47, 68)
+                : Color.White;
+
             Color placeholderColor = _isDarkTheme
                 ? Color.FromArgb(164, 178, 199)
                 : Color.FromArgb(105, 122, 145);
@@ -1299,6 +1792,75 @@ namespace UygulamaDeposu.Pages
             txtSearch.ForeColor = _isSearchPlaceholder
                 ? placeholderColor
                 : normalColor;
+        }
+
+        // =========================================
+        // KATEGORİ KUTUSU TEMASI
+        // =========================================
+
+        private void ApplyCategoryTheme()
+        {
+            if (cmbCategory == null ||
+                cmbCategory.IsDisposed)
+            {
+                return;
+            }
+
+            Color background = _isDarkTheme
+                ? Color.FromArgb(34, 47, 68)
+                : Color.White;
+
+            Color foreground = _isDarkTheme
+                ? Color.FromArgb(235, 241, 249)
+                : Color.FromArgb(31, 48, 72);
+
+            cmbCategory.BackColor = background;
+            cmbCategory.ForeColor = foreground;
+
+            cmbCategory.DropDownStyle =
+                ComboBoxStyle.DropDownList;
+
+            cmbCategory.DrawMode =
+                DrawMode.OwnerDrawFixed;
+
+            cmbCategory.FlatStyle =
+                FlatStyle.Flat;
+
+            cmbCategory.ItemHeight = 24;
+
+            cmbCategory.Invalidate();
+
+            try
+            {
+                if (cmbCategory.IsHandleCreated)
+                {
+                    SetWindowTheme(
+                        cmbCategory.Handle,
+                        _isDarkTheme
+                            ? "DarkMode_Explorer"
+                            : null,
+                        null
+                    );
+                }
+            }
+            catch
+            {
+                // Varsayılan çizim korunur.
+            }
+
+            if (_categoryArrowOverlay != null &&
+                !_categoryArrowOverlay.IsDisposed)
+            {
+                _categoryArrowOverlay.Invalidate();
+            }
+
+            if (_filterLayout != null &&
+                !_filterLayout.IsDisposed)
+            {
+                _filterLayout.Invalidate();
+            }
+
+            UpdateCategoryArrowOverlay();
         }
 
         // =========================================
@@ -1358,10 +1920,16 @@ namespace UygulamaDeposu.Pages
 
             ApplySearchTheme();
 
+            ApplyCategoryTheme();
+
             foreach (Control control in flpApplications.Controls)
             {
                 ApplyThemeToCard(control);
             }
+
+            _filterLayout.Invalidate();
+
+            UpdateCategoryArrowOverlay();
 
             Invalidate(true);
         }

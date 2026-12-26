@@ -437,7 +437,7 @@ namespace UygulamaDeposu
             // 
             this.lblReady.Font = new System.Drawing.Font("Segoe UI", 8F);
             this.lblReady.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(105)))), ((int)(((byte)(122)))), ((int)(((byte)(145)))));
-            this.lblReady.Location = new System.Drawing.Point(37, 42);
+            this.lblReady.Location = new System.Drawing.Point(41, 45);
             this.lblReady.Name = "lblReady";
             this.lblReady.Size = new System.Drawing.Size(100, 20);
             this.lblReady.TabIndex = 4;

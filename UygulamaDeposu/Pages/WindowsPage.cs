@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Reflection;
@@ -24,8 +25,14 @@ namespace UygulamaDeposu.Pages
         private bool _isApplyingFilters;
 
         private const string SearchPlaceholder = "Windows ara...";
-
         private const uint MinimumDarkScrollbarBuild = 17763;
+
+        // Mevcut kontrollerin üst panelleri.
+        private Control _searchBorderParent;
+        private Control _statusBorderParent;
+
+        // ComboBox özel ok çizimi.
+        private Panel _statusArrowOverlay;
 
         public event EventHandler<WindowsDownloadRequestedEventArgs>
             DownloadRequested;
@@ -99,6 +106,7 @@ namespace UygulamaDeposu.Pages
             EnableDoubleBuffering(this);
             EnableDoubleBuffering(flpSupported);
             EnableDoubleBuffering(flpUnsupported);
+            EnableDoubleBuffering(tlpRoot);
 
             if (System.ComponentModel.LicenseManager.UsageMode ==
                 System.ComponentModel.LicenseUsageMode.Designtime ||
@@ -109,6 +117,11 @@ namespace UygulamaDeposu.Pages
 
             ConfigureControls();
             ConnectEvents();
+            ConfigureInputDrawing();
+
+            HandleCreated += WindowsPage_HandleCreated;
+            VisibleChanged += WindowsPage_VisibleChanged;
+            SizeChanged += WindowsPage_SizeChanged;
 
             ApplyTheme(darkTheme);
             RefreshWindowsVersions();
@@ -131,9 +144,7 @@ namespace UygulamaDeposu.Pages
                 );
 
                 if (property != null)
-                {
                     property.SetValue(control, true, null);
-                }
             }
             catch
             {
@@ -147,6 +158,24 @@ namespace UygulamaDeposu.Pages
 
         private void ConfigureControls()
         {
+            // Arama kutusu.
+            txtSearch.BorderStyle = BorderStyle.None;
+
+            if (string.IsNullOrWhiteSpace(txtSearch.Text))
+                txtSearch.Text = SearchPlaceholder;
+
+            _isSearchPlaceholder = string.Equals(
+                txtSearch.Text,
+                SearchPlaceholder,
+                StringComparison.OrdinalIgnoreCase
+            );
+
+            // Filtre kutusu.
+            cmbStatus.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmbStatus.DrawMode = DrawMode.OwnerDrawFixed;
+            cmbStatus.FlatStyle = FlatStyle.Flat;
+            cmbStatus.ItemHeight = 24;
+
             if (cmbStatus.Items.Count == 0)
             {
                 cmbStatus.Items.Add("Tüm Windows");
@@ -155,51 +184,30 @@ namespace UygulamaDeposu.Pages
             }
 
             if (cmbStatus.SelectedIndex < 0)
-            {
                 cmbStatus.SelectedIndex = 0;
-            }
 
+            // Desteklenen Windows listesi.
             flpSupported.FlowDirection = FlowDirection.TopDown;
             flpSupported.WrapContents = false;
             flpSupported.AutoScroll = true;
 
+            // Desteklenmeyen Windows listesi.
             flpUnsupported.FlowDirection = FlowDirection.TopDown;
             flpUnsupported.WrapContents = false;
             flpUnsupported.AutoScroll = true;
 
-            if (string.IsNullOrWhiteSpace(txtSearch.Text))
-            {
-                txtSearch.Text = SearchPlaceholder;
-            }
-
-            _isSearchPlaceholder = string.Equals(
-                txtSearch.Text,
-                SearchPlaceholder,
-                StringComparison.OrdinalIgnoreCase
-            );
-
+            // Designer boş mesajları kullanılmıyor.
             HideDesignerEmptyLabels();
         }
 
+        // =========================================
+        // DESIGNER BOŞ ETİKETLERİNİ GİZLE
+        // =========================================
+
         private void HideDesignerEmptyLabels()
         {
-            string[] names =
-            {
-                "lblSupportedEmpty",
-                "lblUnsupportedEmpty",
-                "lblSupportedEmptyMessage",
-                "lblUnsupportedEmptyMessage"
-            };
-
-            foreach (string name in names)
-            {
-                Control[] controls = Controls.Find(name, true);
-
-                foreach (Control control in controls)
-                {
-                    control.Visible = false;
-                }
-            }
+            lblSupportedEmpty.Visible = false;
+            lblUnsupportedEmpty.Visible = false;
         }
 
         // =========================================
@@ -223,16 +231,490 @@ namespace UygulamaDeposu.Pages
             cmbStatus.SelectedIndexChanged +=
                 cmbStatus_SelectedIndexChanged;
 
+            cmbStatus.DrawItem -= cmbStatus_DrawItem;
+            cmbStatus.DrawItem += cmbStatus_DrawItem;
+
+            txtSearch.Enter += InputControl_FocusChanged;
+            txtSearch.Leave += InputControl_FocusChanged;
+
+            cmbStatus.Enter += InputControl_FocusChanged;
+            cmbStatus.Leave += InputControl_FocusChanged;
+
+            txtSearch.HandleCreated += InputControl_HandleCreated;
+            cmbStatus.HandleCreated += InputControl_HandleCreated;
+
             flpSupported.SizeChanged += FlowPanel_SizeChanged;
             flpUnsupported.SizeChanged += FlowPanel_SizeChanged;
         }
 
         // =========================================
-        // WINDOWS ARAMA
-        // ÖNEMLİ: Yer tutucu değişimi listeyi yenilemez.
+        // ÖZEL ARAMA VE FİLTRE ÇİZİMİ
         // =========================================
 
-        private void txtSearch_Enter(object sender, EventArgs e)
+        private void ConfigureInputDrawing()
+        {
+            // Kontrollerin yerleri değiştirilmez.
+            _searchBorderParent = txtSearch.Parent;
+            _statusBorderParent = cmbStatus.Parent;
+
+            AttachBorderPaint(_searchBorderParent);
+
+            if (_statusBorderParent != _searchBorderParent)
+                AttachBorderPaint(_statusBorderParent);
+
+            // Özel ComboBox ok paneli.
+            _statusArrowOverlay = new Panel
+            {
+                Name = "pnlWindowsStatusArrowOverlay",
+                Visible = false,
+                Cursor = Cursors.Hand,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty,
+                TabStop = false,
+                Tag = "status-arrow-overlay"
+            };
+
+            EnableDoubleBuffering(_statusArrowOverlay);
+
+            _statusArrowOverlay.Paint +=
+                StatusArrowOverlay_Paint;
+
+            _statusArrowOverlay.MouseDown +=
+                StatusArrowOverlay_MouseDown;
+
+            Controls.Add(_statusArrowOverlay);
+
+            SubscribePositionEvents(cmbStatus);
+
+            UpdateStatusArrowOverlay();
+        }
+
+        private void AttachBorderPaint(Control parent)
+        {
+            if (parent == null || parent.IsDisposed)
+                return;
+
+            parent.Paint -= InputParent_Paint;
+            parent.Paint += InputParent_Paint;
+
+            EnableDoubleBuffering(parent);
+        }
+
+        // =========================================
+        // ARAMA VE FİLTRE KENARLIKLARI
+        // =========================================
+
+        private void InputParent_Paint(
+            object sender,
+            PaintEventArgs e)
+        {
+            Control parent = sender as Control;
+
+            if (parent == null)
+                return;
+
+            if (_searchBorderParent == parent)
+                DrawInputBorder(e.Graphics, txtSearch);
+
+            if (_statusBorderParent == parent)
+                DrawInputBorder(e.Graphics, cmbStatus);
+        }
+
+        private void DrawInputBorder(
+            Graphics graphics,
+            Control input)
+        {
+            if (input == null ||
+                input.IsDisposed ||
+                !input.Visible)
+            {
+                return;
+            }
+
+            Rectangle bounds = input.Bounds;
+            bounds.Inflate(1, 1);
+
+            Color borderColor;
+
+            if (_isDarkTheme)
+            {
+                borderColor = input.Focused
+                    ? Color.FromArgb(65, 137, 220)
+                    : Color.FromArgb(65, 82, 105);
+            }
+            else
+            {
+                borderColor = input.Focused
+                    ? Color.FromArgb(25, 112, 220)
+                    : Color.FromArgb(195, 205, 218);
+            }
+
+            using (Pen pen = new Pen(borderColor, 1F))
+            {
+                graphics.DrawRectangle(
+                    pen,
+                    bounds.X,
+                    bounds.Y,
+                    Math.Max(0, bounds.Width - 1),
+                    Math.Max(0, bounds.Height - 1)
+                );
+            }
+        }
+
+        private void InvalidateInputParents()
+        {
+            if (_searchBorderParent != null &&
+                !_searchBorderParent.IsDisposed)
+            {
+                _searchBorderParent.Invalidate();
+            }
+
+            if (_statusBorderParent != null &&
+                !_statusBorderParent.IsDisposed &&
+                _statusBorderParent != _searchBorderParent)
+            {
+                _statusBorderParent.Invalidate();
+            }
+        }
+
+        private void InputControl_FocusChanged(
+            object sender,
+            EventArgs e)
+        {
+            InvalidateInputParents();
+        }
+
+        private void InputControl_HandleCreated(
+            object sender,
+            EventArgs e)
+        {
+            ApplyNativeInputTheme(sender as Control);
+        }
+
+        private void ApplyNativeInputTheme(Control control)
+        {
+            if (control == null ||
+                control.IsDisposed ||
+                !control.IsHandleCreated)
+            {
+                return;
+            }
+
+            try
+            {
+                SetWindowTheme(
+                    control.Handle,
+                    _isDarkTheme ? "DarkMode_Explorer" : null,
+                    null
+                );
+
+                control.Invalidate();
+            }
+            catch
+            {
+                // Kontrolün normal çizimi korunur.
+            }
+        }
+
+        private void ApplyNativeInputThemes()
+        {
+            ApplyNativeInputTheme(txtSearch);
+            ApplyNativeInputTheme(cmbStatus);
+        }
+
+        // =========================================
+        // COMBOBOX OKUNUN KONUMUNU İZLE
+        // =========================================
+
+        private void SubscribePositionEvents(Control control)
+        {
+            Control current = control;
+
+            while (current != null)
+            {
+                current.LocationChanged += InputLayoutChanged;
+                current.SizeChanged += InputLayoutChanged;
+                current.VisibleChanged += InputLayoutChanged;
+                current.Layout += InputLayoutChanged;
+
+                ScrollableControl scrollable =
+                    current as ScrollableControl;
+
+                if (scrollable != null)
+                    scrollable.Scroll += InputScrollChanged;
+
+                current = current.Parent;
+            }
+
+            SizeChanged += InputLayoutChanged;
+            Layout += InputLayoutChanged;
+        }
+
+        private void InputLayoutChanged(
+            object sender,
+            EventArgs e)
+        {
+            UpdateStatusArrowOverlay();
+            InvalidateInputParents();
+        }
+
+        private void InputScrollChanged(
+            object sender,
+            ScrollEventArgs e)
+        {
+            UpdateStatusArrowOverlay();
+            InvalidateInputParents();
+        }
+
+        private void WindowsPage_HandleCreated(
+            object sender,
+            EventArgs e)
+        {
+            UpdateStatusArrowOverlay();
+        }
+
+        private void WindowsPage_VisibleChanged(
+            object sender,
+            EventArgs e)
+        {
+            UpdateStatusArrowOverlay();
+        }
+
+        private void WindowsPage_SizeChanged(
+            object sender,
+            EventArgs e)
+        {
+            UpdateStatusArrowOverlay();
+        }
+
+        private void UpdateStatusArrowOverlay()
+        {
+            if (_statusArrowOverlay == null ||
+                _statusArrowOverlay.IsDisposed ||
+                cmbStatus == null ||
+                cmbStatus.IsDisposed)
+            {
+                return;
+            }
+
+            if (!cmbStatus.Visible ||
+                cmbStatus.Parent == null ||
+                !IsHandleCreated ||
+                !cmbStatus.IsHandleCreated)
+            {
+                _statusArrowOverlay.Visible = false;
+                return;
+            }
+
+            try
+            {
+                Rectangle screenBounds =
+                    cmbStatus.RectangleToScreen(
+                        cmbStatus.ClientRectangle
+                    );
+
+                Rectangle pageBounds =
+                    RectangleToClient(screenBounds);
+
+                int arrowWidth = Math.Min(
+                    25,
+                    Math.Max(18, cmbStatus.Width / 4)
+                );
+
+                _statusArrowOverlay.Bounds = new Rectangle(
+                    pageBounds.Right - arrowWidth - 1,
+                    pageBounds.Top + 1,
+                    arrowWidth,
+                    Math.Max(1, pageBounds.Height - 2)
+                );
+
+                _statusArrowOverlay.Visible = true;
+                _statusArrowOverlay.BringToFront();
+                _statusArrowOverlay.Invalidate();
+            }
+            catch
+            {
+                _statusArrowOverlay.Visible = false;
+            }
+        }
+
+        // =========================================
+        // COMBOBOX OKUNU ÇİZ
+        // =========================================
+
+        private void StatusArrowOverlay_Paint(
+            object sender,
+            PaintEventArgs e)
+        {
+            Graphics graphics = e.Graphics;
+
+            graphics.SmoothingMode =
+                SmoothingMode.AntiAlias;
+
+            Rectangle bounds =
+                _statusArrowOverlay.ClientRectangle;
+
+            Color background = _isDarkTheme
+                ? Color.FromArgb(34, 47, 68)
+                : Color.FromArgb(245, 247, 250);
+
+            Color arrowColor = _isDarkTheme
+                ? Color.FromArgb(235, 241, 249)
+                : Color.FromArgb(55, 65, 80);
+
+            Color separatorColor = _isDarkTheme
+                ? Color.FromArgb(65, 82, 105)
+                : Color.FromArgb(195, 205, 218);
+
+            using (SolidBrush brush = new SolidBrush(background))
+            {
+                graphics.FillRectangle(brush, bounds);
+            }
+
+            using (Pen separator = new Pen(separatorColor, 1F))
+            {
+                graphics.DrawLine(
+                    separator,
+                    0,
+                    3,
+                    0,
+                    Math.Max(3, bounds.Height - 4)
+                );
+            }
+
+            float centerX = bounds.Width / 2F;
+            float centerY = bounds.Height / 2F;
+
+            PointF[] arrow =
+            {
+                new PointF(centerX - 4.5F, centerY - 2F),
+                new PointF(centerX, centerY + 2.5F),
+                new PointF(centerX + 4.5F, centerY - 2F)
+            };
+
+            using (Pen pen = new Pen(arrowColor, 1.8F))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+
+                graphics.DrawLines(pen, arrow);
+            }
+        }
+
+        private void StatusArrowOverlay_MouseDown(
+            object sender,
+            MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left)
+                return;
+
+            if (cmbStatus == null ||
+                cmbStatus.IsDisposed ||
+                !cmbStatus.Enabled)
+            {
+                return;
+            }
+
+            try
+            {
+                cmbStatus.Focus();
+                cmbStatus.DroppedDown = true;
+            }
+            catch
+            {
+                // Varsayılan davranış korunur.
+            }
+        }
+
+        // =========================================
+        // COMBOBOX AÇILIR LİSTE ÇİZİMİ
+        // =========================================
+
+        private void cmbStatus_DrawItem(
+            object sender,
+            DrawItemEventArgs e)
+        {
+            if (cmbStatus == null ||
+                cmbStatus.Items.Count == 0)
+            {
+                return;
+            }
+
+            int index = e.Index;
+
+            // Kapalı kutunun seçili metni de çizilir.
+            if (index < 0)
+                index = cmbStatus.SelectedIndex;
+
+            if (index < 0 ||
+                index >= cmbStatus.Items.Count)
+            {
+                return;
+            }
+
+            bool selected =
+                (e.State & DrawItemState.Selected) ==
+                DrawItemState.Selected;
+
+            Color background;
+            Color foreground;
+
+            if (_isDarkTheme)
+            {
+                background = selected
+                    ? Color.FromArgb(45, 76, 115)
+                    : Color.FromArgb(34, 47, 68);
+
+                foreground = Color.FromArgb(235, 241, 249);
+            }
+            else
+            {
+                background = selected
+                    ? Color.FromArgb(220, 234, 250)
+                    : Color.White;
+
+                foreground = Color.FromArgb(31, 48, 72);
+            }
+
+            using (SolidBrush brush = new SolidBrush(background))
+            {
+                e.Graphics.FillRectangle(brush, e.Bounds);
+            }
+
+            string itemText =
+                cmbStatus.Items[index].ToString();
+
+            Rectangle textBounds = e.Bounds;
+            textBounds.X += 7;
+            textBounds.Width -= 9;
+
+            TextRenderer.DrawText(
+                e.Graphics,
+                itemText,
+                e.Font ?? cmbStatus.Font,
+                textBounds,
+                foreground,
+                TextFormatFlags.Left |
+                TextFormatFlags.VerticalCenter |
+                TextFormatFlags.EndEllipsis |
+                TextFormatFlags.NoPrefix
+            );
+
+            if ((e.State & DrawItemState.Focus) ==
+                DrawItemState.Focus)
+            {
+                e.DrawFocusRectangle();
+            }
+        }
+
+        // =========================================
+        // WINDOWS ARAMA
+        // =========================================
+
+        private void txtSearch_Enter(
+            object sender,
+            EventArgs e)
         {
             if (!_isSearchPlaceholder)
                 return;
@@ -244,38 +726,29 @@ namespace UygulamaDeposu.Pages
 
             _isUpdatingSearchText = false;
 
-            // Burada ApplyFilters ÇAĞRILMAZ.
-            // Yer tutucunun silinmesi arama sorgusunu değiştirmez.
-            // Kartların yeniden oluşturulması önlenir.
             ApplySearchTheme();
         }
 
-        private void txtSearch_Leave(object sender, EventArgs e)
+        private void txtSearch_Leave(
+            object sender,
+            EventArgs e)
         {
-            if (!string.IsNullOrWhiteSpace(txtSearch.Text))
-                return;
+            if (string.IsNullOrWhiteSpace(txtSearch.Text))
+            {
+                _isUpdatingSearchText = true;
+                _isSearchPlaceholder = true;
 
-            _isUpdatingSearchText = true;
-            _isSearchPlaceholder = true;
+                txtSearch.Text = SearchPlaceholder;
 
-            txtSearch.Text = SearchPlaceholder;
-
-            _isUpdatingSearchText = false;
-
-            // KRİTİK DÜZELTME:
-            // Burada ApplyFilters ÇAĞRILMAZ.
-            //
-            // Arama kutusu boşken yer tutucu gösterilmesi,
-            // arama sonuçlarını değiştirmez.
-            //
-            // Önceki kod burada kartları ve İndir düğmelerini
-            // siliyor, fare tıklaması sırasında Button
-            // nesnesinin Dispose edilmesine neden oluyordu.
+                _isUpdatingSearchText = false;
+            }
 
             ApplySearchTheme();
         }
 
-        private void txtSearch_TextChanged(object sender, EventArgs e)
+        private void txtSearch_TextChanged(
+            object sender,
+            EventArgs e)
         {
             if (_isUpdatingSearchText)
                 return;
@@ -320,16 +793,24 @@ namespace UygulamaDeposu.Pages
                 txtSearch.Focus();
 
                 if (!_isSearchPlaceholder)
-                {
                     txtSearch.SelectionStart = txtSearch.TextLength;
-                }
             }
         }
+
+        // =========================================
+        // ARAMA KUTUSU TEMASI
+        // =========================================
 
         private void ApplySearchTheme()
         {
             if (txtSearch == null || txtSearch.IsDisposed)
                 return;
+
+            txtSearch.BorderStyle = BorderStyle.None;
+
+            txtSearch.BackColor = _isDarkTheme
+                ? Color.FromArgb(34, 47, 68)
+                : Color.White;
 
             txtSearch.ForeColor = _isSearchPlaceholder
                 ? (_isDarkTheme
@@ -338,10 +819,55 @@ namespace UygulamaDeposu.Pages
                 : (_isDarkTheme
                     ? Color.FromArgb(235, 241, 249)
                     : Color.FromArgb(31, 48, 72));
+
+            InvalidateInputParents();
         }
 
         // =========================================
-        // VERİTABANI KAYITLARI
+        // FİLTRE KUTUSU TEMASI
+        // =========================================
+
+        private void ApplyStatusComboTheme()
+        {
+            if (cmbStatus == null || cmbStatus.IsDisposed)
+                return;
+
+            cmbStatus.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmbStatus.DrawMode = DrawMode.OwnerDrawFixed;
+            cmbStatus.FlatStyle = FlatStyle.Flat;
+            cmbStatus.ItemHeight = 24;
+
+            cmbStatus.BackColor = _isDarkTheme
+                ? Color.FromArgb(34, 47, 68)
+                : Color.White;
+
+            cmbStatus.ForeColor = _isDarkTheme
+                ? Color.FromArgb(235, 241, 249)
+                : Color.FromArgb(31, 48, 72);
+
+            cmbStatus.Invalidate();
+
+            ApplyNativeInputTheme(cmbStatus);
+
+            if (_statusArrowOverlay != null &&
+                !_statusArrowOverlay.IsDisposed)
+            {
+                _statusArrowOverlay.Invalidate();
+            }
+
+            InvalidateInputParents();
+        }
+
+        private void ApplyInputControlThemes()
+        {
+            ApplySearchTheme();
+            ApplyStatusComboTheme();
+            ApplyNativeInputThemes();
+            UpdateStatusArrowOverlay();
+        }
+
+        // =========================================
+        // WINDOWS VERİTABANI KAYITLARI
         // =========================================
 
         public void RefreshWindowsVersions()
@@ -351,8 +877,12 @@ namespace UygulamaDeposu.Pages
 
         private void ApplyFilters()
         {
-            if (IsDisposed || Disposing || _isApplyingFilters)
+            if (IsDisposed ||
+                Disposing ||
+                _isApplyingFilters)
+            {
                 return;
+            }
 
             _isApplyingFilters = true;
 
@@ -362,12 +892,15 @@ namespace UygulamaDeposu.Pages
                     ? string.Empty
                     : txtSearch.Text.Trim();
 
+                // Filtreyi ComboBox üzerinden belirle.
                 bool? supportFilter = GetSupportFilter();
 
+                // Önce bütün eşleşen kayıtları getir.
+                // Destek filtresini burada uygulamıyoruz.
                 List<WindowsVersionItem> versions =
                     _repository.Search(
                         searchText,
-                        supportFilter
+                        null
                     );
 
                 List<WindowsVersionItem> supported =
@@ -379,32 +912,59 @@ namespace UygulamaDeposu.Pages
                 foreach (WindowsVersionItem item in versions)
                 {
                     if (item.IsSupported)
-                    {
                         supported.Add(item);
-                    }
                     else
-                    {
                         unsupported.Add(item);
-                    }
                 }
 
+                bool showSupported =
+                    !supportFilter.HasValue ||
+                    supportFilter.Value;
+
+                bool showUnsupported =
+                    !supportFilter.HasValue ||
+                    !supportFilter.Value;
+
                 SuspendLayout();
+                tlpRoot.SuspendLayout();
+
                 flpSupported.SuspendLayout();
                 flpUnsupported.SuspendLayout();
 
                 try
                 {
-                    RenderGroup(
-                        flpSupported,
-                        supported,
-                        true
+                    // Grup görünürlüğü ve satır yükseklikleri.
+                    UpdateWindowsGroupVisibility(
+                        showSupported,
+                        showUnsupported
                     );
 
-                    RenderGroup(
-                        flpUnsupported,
-                        unsupported,
-                        false
-                    );
+                    // Yalnızca seçilmiş grupların kartlarını oluştur.
+                    if (showSupported)
+                    {
+                        RenderGroup(
+                            flpSupported,
+                            supported,
+                            true
+                        );
+                    }
+                    else
+                    {
+                        ClearFlowPanel(flpSupported);
+                    }
+
+                    if (showUnsupported)
+                    {
+                        RenderGroup(
+                            flpUnsupported,
+                            unsupported,
+                            false
+                        );
+                    }
+                    else
+                    {
+                        ClearFlowPanel(flpUnsupported);
+                    }
 
                     ApplyTheme(_isDarkTheme);
                 }
@@ -412,7 +972,15 @@ namespace UygulamaDeposu.Pages
                 {
                     flpSupported.ResumeLayout(true);
                     flpUnsupported.ResumeLayout(true);
+
+                    tlpRoot.ResumeLayout(true);
                     ResumeLayout(true);
+
+                    // Kaydırma alanını yeniden hesapla.
+                    pnlScroll.PerformLayout();
+                    tlpRoot.PerformLayout();
+
+                    UpdateStatusArrowOverlay();
                 }
             }
             catch (Exception ex)
@@ -431,27 +999,126 @@ namespace UygulamaDeposu.Pages
             }
         }
 
+        // =========================================
+        // SEÇİLEN FİLTREYİ BELİRLE
+        // =========================================
+
         private bool? GetSupportFilter()
         {
-            string selectedStatus = cmbStatus.Text.Trim();
+            // Designer sırası:
+            // 0 = Tüm Windows
+            // 1 = Desteklenen
+            // 2 = Desteklenmeyen
 
-            if (string.Equals(
-                selectedStatus,
-                "Desteklenen",
-                StringComparison.OrdinalIgnoreCase))
+            switch (cmbStatus.SelectedIndex)
             {
-                return true;
+                case 1:
+                    return true;
+
+                case 2:
+                    return false;
+
+                default:
+                    return null;
+            }
+        }
+
+        // =========================================
+        // WINDOWS GRUPLARINI GÖSTER / GİZLE
+        // BOŞ ALANI KALDIR VE KALAN GRUBU GENİŞLET
+        // =========================================
+
+        private void UpdateWindowsGroupVisibility(
+            bool showSupported,
+            bool showUnsupported)
+        {
+            if (tlpRoot == null ||
+                tlpRoot.IsDisposed ||
+                tlpRoot.RowStyles.Count < 7)
+            {
+                return;
             }
 
-            if (string.Equals(
-                selectedStatus,
-                "Desteklenmeyen",
-                StringComparison.OrdinalIgnoreCase))
+            tlpRoot.SuspendLayout();
+
+            try
             {
-                return false;
+                // Desteklenen grup.
+                lblSupportedTitle.Visible = showSupported;
+                pnlSupportedList.Visible = showSupported;
+                flpSupported.Visible = showSupported;
+
+                // Desteklenmeyen grup.
+                lblUnsupportedTitle.Visible = showUnsupported;
+                pnlUnsupportedList.Visible = showUnsupported;
+                flpUnsupported.Visible = showUnsupported;
+
+                if (showSupported && showUnsupported)
+                {
+                    // TÜM WINDOWS
+                    SetWindowsRowHeight(3, 36);
+                    SetWindowsRowHeight(4, 220);
+                    SetWindowsRowHeight(5, 36);
+                    SetWindowsRowHeight(6, 300);
+                }
+                else if (showSupported)
+                {
+                    // YALNIZCA DESTEKLENEN
+                    // Diğer grubun alanı desteklenene aktarılır.
+                    SetWindowsRowHeight(3, 36);
+                    SetWindowsRowHeight(4, 556);
+                    SetWindowsRowHeight(5, 0);
+                    SetWindowsRowHeight(6, 0);
+                }
+                else if (showUnsupported)
+                {
+                    // YALNIZCA DESTEKLENMEYEN
+                    // Desteklenen grubun alanı diğerine aktarılır.
+                    SetWindowsRowHeight(3, 0);
+                    SetWindowsRowHeight(4, 0);
+                    SetWindowsRowHeight(5, 36);
+                    SetWindowsRowHeight(6, 556);
+                }
+                else
+                {
+                    // Hiçbir grup seçilmemişse alanları daralt.
+                    SetWindowsRowHeight(3, 0);
+                    SetWindowsRowHeight(4, 0);
+                    SetWindowsRowHeight(5, 0);
+                    SetWindowsRowHeight(6, 0);
+                }
+            }
+            finally
+            {
+                tlpRoot.ResumeLayout(true);
             }
 
-            return null;
+            tlpRoot.PerformLayout();
+            pnlScroll.PerformLayout();
+
+            tlpRoot.Invalidate(true);
+            pnlScroll.Invalidate(true);
+        }
+
+        // =========================================
+        // TABLO SATIR YÜKSEKLİĞİ
+        // =========================================
+
+        private void SetWindowsRowHeight(
+            int rowIndex,
+            float height)
+        {
+            if (tlpRoot == null ||
+                rowIndex < 0 ||
+                rowIndex >= tlpRoot.RowStyles.Count)
+            {
+                return;
+            }
+
+            RowStyle row = tlpRoot.RowStyles[rowIndex];
+
+            row.SizeType = SizeType.Absolute;
+            row.Height = height;
         }
 
         // =========================================
@@ -465,7 +1132,7 @@ namespace UygulamaDeposu.Pages
         {
             ClearFlowPanel(flowPanel);
 
-            if (versions.Count == 0)
+            if (versions == null || versions.Count == 0)
             {
                 Label emptyLabel = new Label
                 {
@@ -495,6 +1162,7 @@ namespace UygulamaDeposu.Pages
             foreach (WindowsVersionItem item in versions)
             {
                 Panel card = CreateWindowsCard(item, flowPanel);
+
                 flowPanel.Controls.Add(card);
             }
         }
@@ -655,7 +1323,6 @@ namespace UygulamaDeposu.Pages
             };
 
             btnDownload.FlatAppearance.BorderSize = 0;
-
             btnDownload.Click += WindowsDownloadButton_Click;
 
             card.Controls.Add(btnDownload);
@@ -695,9 +1362,7 @@ namespace UygulamaDeposu.Pages
             foreach (Control control in flowPanel.Controls)
             {
                 if (!control.IsDisposed)
-                {
                     control.Width = width;
-                }
             }
         }
 
@@ -781,9 +1446,7 @@ namespace UygulamaDeposu.Pages
             }
 
             foreach (Control child in control.Controls)
-            {
                 DisposeControlImages(child);
-            }
         }
 
         // =========================================
@@ -812,13 +1475,8 @@ namespace UygulamaDeposu.Pages
                 if (version.dwMajorVersion > 10)
                     return true;
 
-                if (version.dwMajorVersion == 10 &&
-                    version.dwBuildNumber >= MinimumDarkScrollbarBuild)
-                {
-                    return true;
-                }
-
-                return false;
+                return version.dwMajorVersion == 10 &&
+                       version.dwBuildNumber >= MinimumDarkScrollbarBuild;
             }
             catch
             {
@@ -848,14 +1506,10 @@ namespace UygulamaDeposu.Pages
                 );
 
             if (hasScrollBar)
-            {
                 ApplyNativeScrollBarTheme(parent, dark);
-            }
 
             foreach (Control child in parent.Controls)
-            {
                 ApplyNativeScrollBarThemes(child, dark);
-            }
         }
 
         private void ApplyNativeScrollBarTheme(
@@ -867,30 +1521,17 @@ namespace UygulamaDeposu.Pages
 
             try
             {
-                IntPtr handle = control.Handle;
-
-                if (dark)
-                {
-                    SetWindowTheme(
-                        handle,
-                        "DarkMode_Explorer",
-                        "ScrollBar"
-                    );
-                }
-                else
-                {
-                    SetWindowTheme(
-                        handle,
-                        null,
-                        null
-                    );
-                }
+                SetWindowTheme(
+                    control.Handle,
+                    dark ? "DarkMode_Explorer" : null,
+                    dark ? "ScrollBar" : null
+                );
 
                 control.Invalidate(true);
             }
             catch
             {
-                // Kaydırma çubuğu varsayılan şekilde çalışmaya devam eder.
+                // Varsayılan kaydırma çubuğu korunur.
             }
         }
 
@@ -905,15 +1546,13 @@ namespace UygulamaDeposu.Pages
 
             _isDarkTheme = dark;
 
-            Color background = dark
+            BackColor = dark
                 ? Color.FromArgb(20, 28, 42)
                 : Color.FromArgb(242, 245, 250);
 
-            BackColor = background;
-
             ApplyThemeToControls(this, dark, false);
 
-            ApplySearchTheme();
+            ApplyInputControlThemes();
 
             bool useDarkScrollBars =
                 dark && SupportsDarkNativeScrollBars();
@@ -922,6 +1561,9 @@ namespace UygulamaDeposu.Pages
                 this,
                 useDarkScrollBars
             );
+
+            UpdateStatusArrowOverlay();
+            InvalidateInputParents();
 
             Invalidate(true);
         }
@@ -1011,7 +1653,9 @@ namespace UygulamaDeposu.Pages
                         label.ForeColor =
                             Color.FromArgb(225, 95, 95);
                     }
-                    else if (tag == "muted" || tag == "empty-message")
+                    else if (
+                        tag == "muted" ||
+                        tag == "empty-message")
                     {
                         label.ForeColor = mutedText;
                     }
@@ -1023,16 +1667,22 @@ namespace UygulamaDeposu.Pages
                 else if (control is TextBoxBase)
                 {
                     control.BackColor = surfaceAlt;
+                    control.ForeColor = primaryText;
 
-                    control.ForeColor =
-                        control == txtSearch && _isSearchPlaceholder
-                            ? mutedText
-                            : primaryText;
+                    TextBox textBox = control as TextBox;
+
+                    if (textBox != null && textBox == txtSearch)
+                        textBox.BorderStyle = BorderStyle.None;
                 }
                 else if (control is ComboBox)
                 {
                     control.BackColor = surfaceAlt;
                     control.ForeColor = primaryText;
+
+                    ComboBox comboBox = (ComboBox)control;
+
+                    comboBox.DrawMode = DrawMode.OwnerDrawFixed;
+                    comboBox.FlatStyle = FlatStyle.Flat;
                 }
                 else if (control is Button)
                 {
@@ -1040,11 +1690,8 @@ namespace UygulamaDeposu.Pages
 
                     button.BackColor = accent;
                     button.ForeColor = Color.White;
-
                     button.FlatStyle = FlatStyle.Flat;
-
                     button.FlatAppearance.BorderSize = 0;
-
                     button.UseVisualStyleBackColor = false;
                 }
                 else if (control is FlowLayoutPanel)
@@ -1057,7 +1704,13 @@ namespace UygulamaDeposu.Pages
                 }
                 else if (control is Panel)
                 {
-                    if (childInsideHero)
+                    if (tag == "status-arrow-overlay")
+                    {
+                        control.BackColor = dark
+                            ? Color.FromArgb(34, 47, 68)
+                            : Color.FromArgb(245, 247, 250);
+                    }
+                    else if (childInsideHero)
                     {
                         control.BackColor = heroColor;
                     }
@@ -1076,9 +1729,7 @@ namespace UygulamaDeposu.Pages
                 else if (control is PictureBox)
                 {
                     if (control.BackColor != Color.Transparent)
-                    {
                         control.BackColor = surface;
-                    }
                 }
 
                 ApplyThemeToControls(
@@ -1182,7 +1833,6 @@ namespace UygulamaDeposu.Pages
             return newId;
         }
 
-        // Eski metot imzasıyla uyumluluk.
         public void AddWindowsVersion(
             string windowsName,
             bool isSupported,
@@ -1228,9 +1878,7 @@ namespace UygulamaDeposu.Pages
             catch
             {
                 if (logoSaved && File.Exists(logoPath))
-                {
                     File.Delete(logoPath);
-                }
 
                 throw;
             }
