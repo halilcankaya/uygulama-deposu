@@ -61,8 +61,17 @@
     <Compile Include="Form1.Designer.cs">
       <DependentUpon>Form1.cs</DependentUpon>
     </Compile>
+    <Compile Include="Pages\ApplicationCard.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Pages\ApplicationCard.Designer.cs">
+      <DependentUpon>ApplicationCard.cs</DependentUpon>
+    </Compile>
     <Compile Include="Pages\ApplicationsPage.cs">
       <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Pages\ApplicationsPage.Designer.cs">
+      <DependentUpon>ApplicationsPage.cs</DependentUpon>
     </Compile>
     <Compile Include="Pages\WindowsManagementForm.cs">
       <SubType>Form</SubType>
@@ -85,6 +94,7 @@
       <DependentUpon>Settings.settings</DependentUpon>
       <DesignTimeSharedInput>True</DesignTimeSharedInput>
     </Compile>
+    <Compile Include="Services\WingetInstaller.cs" />
     <EmbeddedResource Include="Form1.resx">
       <DependentUpon>Form1.cs</DependentUpon>
     </EmbeddedResource>

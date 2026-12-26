@@ -2,8 +2,6 @@
 using System;
 using System.Drawing;
 using System.ComponentModel;
-using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -18,47 +16,14 @@ namespace UygulamaDeposu
 
         private WindowsPage _windowsPage;
         private ApplicationsPage _applicationsPage;
-        private Panel _placeholderPage;
 
         private const int WM_SETTINGCHANGE = 0x001A;
         private const int WM_THEMECHANGED = 0x031A;
         private const int WM_SYSCOLORCHANGE = 0x0015;
 
-        private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
-        private const int DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY = 19;
-
-        [DllImport("dwmapi.dll")]
-        private static extern int DwmSetWindowAttribute(
-            IntPtr hwnd,
-            int dwAttribute,
-            ref int pvAttribute,
-            int cbAttribute
-        );
-
-        // =========================================
-        // CONSTRUCTOR
-        // =========================================
-
         public MainForm()
         {
             InitializeComponent();
-
-            SetStyle(
-                ControlStyles.AllPaintingInWmPaint |
-                ControlStyles.OptimizedDoubleBuffer |
-                ControlStyles.ResizeRedraw,
-                true
-            );
-
-            UpdateStyles();
-
-            EnableDoubleBuffering(this);
-            EnableDoubleBuffering(pnlWorkspace);
-            EnableDoubleBuffering(pnlContent);
-            EnableDoubleBuffering(pnlSidebar);
-            EnableDoubleBuffering(pnlHeader);
-            EnableDoubleBuffering(tblDashboard);
-            EnableDoubleBuffering(flpNavigation);
 
             if (IsDesignEnvironment())
                 return;
@@ -66,8 +31,8 @@ namespace UygulamaDeposu
             ConnectNavigationEvents();
             ConnectSearchEvents();
 
-            ShowHomePage();
             ApplySystemTheme();
+            ShowDashboard();
 
             SystemEvents.UserPreferenceChanged +=
                 SystemEvents_UserPreferenceChanged;
@@ -76,91 +41,19 @@ namespace UygulamaDeposu
         }
 
         // =========================================
-        // DESIGNER KONTROLÜ
+        // TASARIM MODU
         // =========================================
 
         private bool IsDesignEnvironment()
         {
-            return LicenseManager.UsageMode ==
-                       LicenseUsageMode.Designtime
-                   || DesignMode;
+            return
+                LicenseManager.UsageMode ==
+                    LicenseUsageMode.Designtime ||
+                DesignMode;
         }
 
         // =========================================
-        // ÇİFT TAMPONLAMA
-        // =========================================
-
-        private void EnableDoubleBuffering(Control control)
-        {
-            if (control == null)
-                return;
-
-            try
-            {
-                PropertyInfo property = typeof(Control).GetProperty(
-                    "DoubleBuffered",
-                    BindingFlags.Instance | BindingFlags.NonPublic
-                );
-
-                if (property != null)
-                {
-                    property.SetValue(control, true, null);
-                }
-            }
-            catch
-            {
-                // Desteklenmeyen kontroller normal çizime devam eder.
-            }
-        }
-
-        // =========================================
-        // WINDOWS BAŞLIK ÇUBUĞU TEMASI
-        // =========================================
-
-        private void ApplyTitleBarTheme(bool dark)
-        {
-            if (!IsHandleCreated || IsDisposed)
-                return;
-
-            try
-            {
-                int useDarkMode = dark ? 1 : 0;
-
-                int result = DwmSetWindowAttribute(
-                    Handle,
-                    DWMWA_USE_IMMERSIVE_DARK_MODE,
-                    ref useDarkMode,
-                    sizeof(int)
-                );
-
-                if (result != 0)
-                {
-                    DwmSetWindowAttribute(
-                        Handle,
-                        DWMWA_USE_IMMERSIVE_DARK_MODE_LEGACY,
-                        ref useDarkMode,
-                        sizeof(int)
-                    );
-                }
-            }
-            catch
-            {
-                // Desteklenmeyen sistemlerde uygulama çalışmaya devam eder.
-            }
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-
-            if (!IsDesignEnvironment())
-            {
-                ApplyTitleBarTheme(IsWindowsDarkTheme());
-            }
-        }
-
-        // =========================================
-        // MENÜ EVENT BAĞLANTILARI
+        // MENÜ BAĞLANTILARI
         // =========================================
 
         private void ConnectNavigationEvents()
@@ -206,9 +99,36 @@ namespace UygulamaDeposu
             if (selectedButton == null)
                 return;
 
+            UpdateNavigationAppearance(selectedButton);
+
+            if (selectedButton == btnHome)
+            {
+                ShowDashboard();
+                return;
+            }
+
+            if (selectedButton == btnWindows)
+            {
+                ShowWindowsPage();
+                return;
+            }
+
+            if (selectedButton == btnApplications)
+            {
+                ShowApplicationsPage();
+                return;
+            }
+
+            // Diğer sayfalar henüz oluşturulmadı.
+        }
+
+        private void UpdateNavigationAppearance(
+            Button selectedButton)
+        {
             foreach (Control control in flpNavigation.Controls)
             {
-                Button navigationButton = control as Button;
+                Button navigationButton =
+                    control as Button;
 
                 if (navigationButton == null)
                     continue;
@@ -217,100 +137,32 @@ namespace UygulamaDeposu
                     Object.ReferenceEquals(
                         navigationButton,
                         selectedButton)
-                        ? "nav-selected"
-                        : "nav";
+                    ? "nav-selected"
+                    : "nav";
             }
 
             ApplySystemTheme();
-
-            NavigateToPage(selectedButton.Name);
-        }
-
-        // =========================================
-        // SAYFA YÖNLENDİRME
-        // =========================================
-
-        private void NavigateToPage(string buttonName)
-        {
-            switch (buttonName)
-            {
-                case "btnHome":
-                    ShowHomePage();
-                    break;
-
-                case "btnWindows":
-                    ShowWindowsPage();
-                    break;
-
-                case "btnApplications":
-                    ShowApplicationsPage();
-                    break;
-
-                case "btnDownloads":
-                    ShowPlaceholderPage(
-                        "İndirilenler",
-                        "İndirme kayıtları bu bölümde gösterilecek."
-                    );
-                    break;
-
-                case "btnHistory":
-                    ShowPlaceholderPage(
-                        "Geçmiş",
-                        "Geçmiş kayıtları bu bölümde gösterilecek."
-                    );
-                    break;
-
-                case "btnSettings":
-                    ShowSettingsPage();
-                    break;
-
-                case "btnAbout":
-                    ShowPlaceholderPage(
-                        "Hakkında",
-                        "Uygulama Deposu hakkında bilgiler."
-                    );
-                    break;
-            }
         }
 
         // =========================================
         // ANA SAYFA
         // =========================================
 
-        private void ShowHomePage()
+        private void ShowDashboard()
         {
-            pnlContent.SuspendLayout();
-
-            try
+            foreach (Control control in pnlContent.Controls)
             {
-                RemovePlaceholderPage();
-
-                if (_windowsPage != null)
-                {
-                    _windowsPage.Visible = false;
-                }
-
-                if (_applicationsPage != null)
-                {
-                    _applicationsPage.Visible = false;
-                }
-
-                pnlContent.Padding = new Padding(16);
-
-                pnlHeader.Visible = true;
-
-                tblDashboard.Visible = true;
-                tblDashboard.BringToFront();
-
-                lblMainTitle.Text = "Uygulama Deposu";
-
-                lblMainSubtitle.Text =
-                    "Windows ve uygulamalarınızı kolayca yönetin.";
+                control.Visible =
+                    control == tblDashboard;
             }
-            finally
-            {
-                pnlContent.ResumeLayout(true);
-            }
+
+            tblDashboard.Visible = true;
+            tblDashboard.BringToFront();
+
+            lblMainTitle.Text = "Uygulama Deposu";
+
+            lblMainSubtitle.Text =
+                "Windows ve uygulamalarınızı kolayca yönetin.";
         }
 
         // =========================================
@@ -319,74 +171,60 @@ namespace UygulamaDeposu
 
         private void ShowWindowsPage()
         {
-            bool dark = IsWindowsDarkTheme();
-
-            pnlContent.SuspendLayout();
-            pnlWorkspace.SuspendLayout();
-
             try
             {
-                RemovePlaceholderPage();
+                lblMainTitle.Text = "Windows";
 
-                if (_applicationsPage != null)
-                {
-                    _applicationsPage.Visible = false;
-                }
+                lblMainSubtitle.Text =
+                    "Windows sürümlerini keşfedin ve indirin.";
 
                 if (_windowsPage == null ||
                     _windowsPage.IsDisposed)
                 {
-                    _windowsPage = new WindowsPage(dark);
+                    _windowsPage =
+                        new WindowsPage(
+                            IsWindowsDarkTheme()
+                        );
 
+                    _windowsPage.Name = "windowsPage";
                     _windowsPage.Dock = DockStyle.Fill;
                     _windowsPage.Margin = Padding.Empty;
-                    _windowsPage.Visible = false;
-
-                    EnableDoubleBuffering(_windowsPage);
 
                     pnlContent.Controls.Add(_windowsPage);
                 }
                 else
                 {
-                    _windowsPage.Visible = false;
-
-                    _windowsPage.ApplyTheme(dark);
                     _windowsPage.RefreshWindowsVersions();
                 }
 
-                tblDashboard.Visible = false;
+                foreach (Control control in pnlContent.Controls)
+                {
+                    control.Visible =
+                        Object.ReferenceEquals(
+                            control,
+                            _windowsPage
+                        );
+                }
 
-                pnlHeader.Visible = false;
-
-                pnlContent.Padding = Padding.Empty;
-
-                _windowsPage.ApplyTheme(dark);
                 _windowsPage.Visible = true;
+
+                _windowsPage.ApplyTheme(
+                    IsWindowsDarkTheme()
+                );
+
                 _windowsPage.BringToFront();
+
+                pnlContent.PerformLayout();
             }
             catch (Exception ex)
             {
                 MessageBox.Show(
                     "Windows sayfası açılırken hata oluştu.\n\n"
-                    + ex.Message,
+                    + ex.ToString(),
                     "Windows Sayfası Hatası",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error
                 );
-
-                if (_windowsPage != null)
-                {
-                    pnlContent.Controls.Remove(_windowsPage);
-                    _windowsPage.Dispose();
-                    _windowsPage = null;
-                }
-
-                ShowHomePage();
-            }
-            finally
-            {
-                pnlWorkspace.ResumeLayout(true);
-                pnlContent.ResumeLayout(true);
             }
         }
 
@@ -396,299 +234,68 @@ namespace UygulamaDeposu
 
         private void ShowApplicationsPage()
         {
-            bool dark = IsWindowsDarkTheme();
-
-            pnlContent.SuspendLayout();
-            pnlWorkspace.SuspendLayout();
-
             try
             {
-                RemovePlaceholderPage();
+                lblMainTitle.Text = "Uygulamalar";
 
-                if (_windowsPage != null)
-                {
-                    _windowsPage.Visible = false;
-                }
+                lblMainSubtitle.Text =
+                    "Uygulamaları keşfedin, indirin ve kurun.";
 
                 if (_applicationsPage == null ||
                     _applicationsPage.IsDisposed)
                 {
-                    // Uygulamalar sayfası ilk kez oluşturulur.
                     _applicationsPage =
-                        new ApplicationsPage(dark);
+                        new ApplicationsPage(
+                            IsWindowsDarkTheme()
+                        );
 
-                    _applicationsPage.Dock = DockStyle.Fill;
-                    _applicationsPage.Margin = Padding.Empty;
+                    _applicationsPage.Name =
+                        "applicationsPage";
 
-                    // Tema uygulanana kadar gizli tutulur.
-                    _applicationsPage.Visible = false;
+                    _applicationsPage.Dock =
+                        DockStyle.Fill;
 
-                    EnableDoubleBuffering(_applicationsPage);
+                    _applicationsPage.Margin =
+                        Padding.Empty;
 
-                    pnlContent.Controls.Add(_applicationsPage);
+                    pnlContent.Controls.Add(
+                        _applicationsPage
+                    );
                 }
-                else
+
+                foreach (Control control in pnlContent.Controls)
                 {
-                    _applicationsPage.Visible = false;
-
-                    _applicationsPage.ApplyTheme(dark);
-                    _applicationsPage.RefreshApplications();
+                    control.Visible =
+                        Object.ReferenceEquals(
+                            control,
+                            _applicationsPage
+                        );
                 }
-
-                // Ana sayfa ve genel başlık gizlenir.
-                tblDashboard.Visible = false;
-                pnlHeader.Visible = false;
-
-                pnlContent.Padding = Padding.Empty;
-
-                // Son tema uygulanır ve sayfa gösterilir.
-                _applicationsPage.ApplyTheme(dark);
 
                 _applicationsPage.Visible = true;
+
+                _applicationsPage.ApplyTheme(
+                    IsWindowsDarkTheme()
+                );
+
                 _applicationsPage.BringToFront();
+
+                pnlContent.PerformLayout();
             }
             catch (Exception ex)
             {
                 MessageBox.Show(
                     "Uygulamalar sayfası açılırken hata oluştu.\n\n"
-                    + ex.Message,
+                    + ex.ToString(),
                     "Uygulamalar Sayfası Hatası",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error
                 );
-
-                if (_applicationsPage != null)
-                {
-                    pnlContent.Controls.Remove(_applicationsPage);
-                    _applicationsPage.Dispose();
-                    _applicationsPage = null;
-                }
-
-                ShowHomePage();
-            }
-            finally
-            {
-                pnlWorkspace.ResumeLayout(true);
-                pnlContent.ResumeLayout(true);
             }
         }
 
         // =========================================
-        // AYARLAR SAYFASI
-        // =========================================
-
-        private void ShowSettingsPage()
-        {
-            ShowPlaceholderPage(
-                "Ayarlar",
-                "Uygulama ayarlarını ve Windows kataloğunu buradan yönetebilirsiniz."
-            );
-        }
-
-        // =========================================
-        // WINDOWS SÜRÜMLERİNİ YÖNETME EKRANI
-        // =========================================
-
-        private void OpenWindowsManagementForm_Click(
-            object sender,
-            EventArgs e)
-        {
-            try
-            {
-                using (WindowsManagementForm managementForm =
-                    new WindowsManagementForm(IsWindowsDarkTheme()))
-                {
-                    managementForm.ShowDialog(this);
-                }
-
-                if (_windowsPage != null &&
-                    !_windowsPage.IsDisposed)
-                {
-                    _windowsPage.RefreshWindowsVersions();
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(
-                    "Windows yönetim ekranı açılırken hata oluştu.\n\n"
-                    + ex.Message,
-                    "Yönetim Ekranı Hatası",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error
-                );
-            }
-        }
-
-        // =========================================
-        // GEÇİCİ SAYFALAR VE AYARLAR ARAYÜZÜ
-        // =========================================
-
-        private void ShowPlaceholderPage(
-            string pageTitle,
-            string pageDescription)
-        {
-            bool dark = IsWindowsDarkTheme();
-
-            Color surface = dark
-                ? Color.FromArgb(27, 38, 56)
-                : Color.White;
-
-            Color primaryText = dark
-                ? Color.FromArgb(235, 241, 249)
-                : Color.FromArgb(31, 48, 72);
-
-            Color mutedText = dark
-                ? Color.FromArgb(164, 178, 199)
-                : Color.FromArgb(105, 122, 145);
-
-            pnlContent.SuspendLayout();
-
-            try
-            {
-                RemovePlaceholderPage();
-
-                if (_windowsPage != null)
-                {
-                    _windowsPage.Visible = false;
-                }
-
-                if (_applicationsPage != null)
-                {
-                    _applicationsPage.Visible = false;
-                }
-
-                tblDashboard.Visible = false;
-
-                pnlHeader.Visible = true;
-                pnlContent.Padding = new Padding(16);
-
-                lblMainTitle.Text = pageTitle;
-                lblMainSubtitle.Text = pageDescription;
-
-                _placeholderPage = new Panel
-                {
-                    Name = "pnlPlaceholderPage",
-                    Dock = DockStyle.Fill,
-                    BackColor = surface,
-                    BorderStyle = BorderStyle.FixedSingle,
-                    Tag = "card",
-                    Visible = false
-                };
-
-                Label lblTitle = new Label
-                {
-                    Name = "lblPlaceholderTitle",
-                    AutoSize = false,
-                    Location = new Point(20, 30),
-                    Size = new Size(600, 45),
-                    Text = pageTitle,
-                    Font = new Font(
-                        "Segoe UI",
-                        19F,
-                        FontStyle.Bold
-                    ),
-                    ForeColor = primaryText,
-                    BackColor = Color.Transparent,
-                    Tag = "primary"
-                };
-
-                Label lblDescription = new Label
-                {
-                    Name = "lblPlaceholderDescription",
-                    AutoSize = false,
-                    Location = new Point(22, 85),
-                    Size = new Size(750, 55),
-                    Text = pageDescription,
-                    Font = new Font("Segoe UI", 10F),
-                    ForeColor = mutedText,
-                    BackColor = Color.Transparent,
-                    Tag = "muted"
-                };
-
-                Label lblStatus = new Label
-                {
-                    Name = "lblPlaceholderStatus",
-                    AutoSize = false,
-                    Location = new Point(22, 155),
-                    Size = new Size(650, 35),
-                    Text = pageTitle == "Ayarlar"
-                        ? "Windows sürümlerini yönetmek için aşağıdaki düğmeyi kullanın."
-                        : "Bu bölüm henüz hazırlanıyor.",
-                    Font = new Font(
-                        "Segoe UI",
-                        10F,
-                        FontStyle.Bold
-                    ),
-                    ForeColor = Color.FromArgb(25, 112, 220),
-                    BackColor = Color.Transparent,
-                    Tag = "primary"
-                };
-
-                _placeholderPage.Controls.Add(lblTitle);
-                _placeholderPage.Controls.Add(lblDescription);
-                _placeholderPage.Controls.Add(lblStatus);
-
-                // Yalnızca Ayarlar sayfasında yönetim butonu oluşturulur.
-                if (pageTitle == "Ayarlar")
-                {
-                    Button btnManageWindows = new Button
-                    {
-                        Name = "btnManageWindows",
-                        Text = "Windows Sürümlerini Yönet",
-                        Location = new Point(22, 210),
-                        Size = new Size(270, 44),
-                        Font = new Font(
-                            "Segoe UI",
-                            10F,
-                            FontStyle.Bold
-                        ),
-                        BackColor = Color.FromArgb(25, 112, 220),
-                        ForeColor = Color.White,
-                        FlatStyle = FlatStyle.Flat,
-                        Cursor = Cursors.Hand,
-                        Tag = "accentButton",
-                        UseVisualStyleBackColor = false
-                    };
-
-                    btnManageWindows.FlatAppearance.BorderSize = 0;
-
-                    btnManageWindows.Click +=
-                        OpenWindowsManagementForm_Click;
-
-                    _placeholderPage.Controls.Add(btnManageWindows);
-                }
-
-                EnableDoubleBuffering(_placeholderPage);
-
-                pnlContent.Controls.Add(_placeholderPage);
-
-                ApplySystemTheme();
-
-                _placeholderPage.Visible = true;
-                _placeholderPage.BringToFront();
-            }
-            finally
-            {
-                pnlContent.ResumeLayout(true);
-            }
-        }
-
-        private void RemovePlaceholderPage()
-        {
-            if (_placeholderPage == null)
-                return;
-
-            _placeholderPage.Visible = false;
-
-            pnlContent.Controls.Remove(_placeholderPage);
-
-            _placeholderPage.Dispose();
-
-            _placeholderPage = null;
-        }
-
-        // =========================================
-        // GENEL ARAMA KUTUSU
+        // ARAMA KUTUSU
         // =========================================
 
         private void ConnectSearchEvents()
@@ -696,104 +303,60 @@ namespace UygulamaDeposu
             txtSearch.Enter += delegate
             {
                 if (txtSearch.Text == "Ara...")
-                {
                     txtSearch.Clear();
-                }
             };
 
             txtSearch.Leave += delegate
             {
-                if (string.IsNullOrWhiteSpace(txtSearch.Text))
-                {
+                if (String.IsNullOrWhiteSpace(txtSearch.Text))
                     txtSearch.Text = "Ara...";
-                }
             };
-
-            txtSearch.KeyDown -= MainSearch_KeyDown;
-            txtSearch.KeyDown += MainSearch_KeyDown;
-        }
-
-        private void MainSearch_KeyDown(
-            object sender,
-            KeyEventArgs e)
-        {
-            if (e.KeyCode != Keys.Enter)
-                return;
-
-            e.Handled = true;
-            e.SuppressKeyPress = true;
-
-            string query = txtSearch.Text.Trim();
-
-            if (string.IsNullOrWhiteSpace(query) ||
-                query == "Ara...")
-            {
-                return;
-            }
-
-            string normalized = query.ToLowerInvariant();
-
-            if (IsWindowsSearch(normalized))
-            {
-                SelectNavigationButton(btnWindows);
-
-                if (_windowsPage != null)
-                {
-                    _windowsPage.SetSearchText(query);
-                }
-
-                return;
-            }
-
-            if (normalized.Contains("indirilen") ||
-                normalized.Contains("download"))
-            {
-                SelectNavigationButton(btnDownloads);
-                return;
-            }
-
-            if (normalized.Contains("geçmiş") ||
-                normalized.Contains("history"))
-            {
-                SelectNavigationButton(btnHistory);
-                return;
-            }
-
-            if (normalized.Contains("ayar") ||
-                normalized.Contains("settings"))
-            {
-                SelectNavigationButton(btnSettings);
-                return;
-            }
-
-            if (normalized.Contains("hakkında") ||
-                normalized.Contains("about"))
-            {
-                SelectNavigationButton(btnAbout);
-                return;
-            }
-
-            // Diğer aramalar uygulama kataloğunda yapılır.
-            SelectNavigationButton(btnApplications);
-
-            if (_applicationsPage != null)
-            {
-                _applicationsPage.SetSearchText(query);
-            }
-        }
-
-        private bool IsWindowsSearch(string query)
-        {
-            return query == "xp" ||
-                   query == "vista" ||
-                   query.StartsWith("windows ") ||
-                   query == "windows" ||
-                   query.StartsWith("win ") ||
-                   query.Contains("windows");
         }
 
         // =========================================
-        // SİSTEM TEMASI
+        // WINDOWS TEMA ALGILAMA
+        // =========================================
+
+        private bool IsWindowsDarkTheme()
+        {
+            try
+            {
+                using (RegistryKey key =
+                    Registry.CurrentUser.OpenSubKey(
+                        @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                {
+                    if (key == null)
+                        return false;
+
+                    int appsUseLightTheme =
+                        ReadThemeValue(
+                            key,
+                            "AppsUseLightTheme",
+                            1
+                        );
+
+                    return appsUseLightTheme == 0;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private int ReadThemeValue(
+            RegistryKey key,
+            string valueName,
+            int defaultValue)
+        {
+            object value =
+                key.GetValue(valueName, defaultValue);
+
+            return Convert.ToInt32(value);
+        }
+
+        // =========================================
+        // TEMA UYGULA
         // =========================================
 
         private void ApplySystemTheme()
@@ -806,8 +369,6 @@ namespace UygulamaDeposu
             try
             {
                 bool dark = IsWindowsDarkTheme();
-
-                ApplyTitleBarTheme(dark);
 
                 Color background = dark
                     ? Color.FromArgb(20, 28, 42)
@@ -829,7 +390,8 @@ namespace UygulamaDeposu
                     ? Color.FromArgb(164, 178, 199)
                     : Color.FromArgb(105, 122, 145);
 
-                Color accent = Color.FromArgb(25, 112, 220);
+                Color accent =
+                    Color.FromArgb(25, 112, 220);
 
                 Color blueCard = dark
                     ? Color.FromArgb(34, 58, 88)
@@ -839,7 +401,8 @@ namespace UygulamaDeposu
                     ? Color.FromArgb(55, 48, 82)
                     : Color.FromArgb(241, 237, 251);
 
-                Color purple = Color.FromArgb(112, 82, 205);
+                Color purple =
+                    Color.FromArgb(112, 82, 205);
 
                 BackColor = background;
 
@@ -856,6 +419,16 @@ namespace UygulamaDeposu
                     purple
                 );
 
+                lblThemeIcon.Text = dark ? "☾" : "☼";
+
+                lblThemeIcon.ForeColor = dark
+                    ? Color.FromArgb(166, 195, 255)
+                    : Color.FromArgb(205, 153, 40);
+
+                lblThemeTitle.Text = dark
+                    ? "Otomatik tema · Koyu"
+                    : "Otomatik tema · Açık";
+
                 if (_windowsPage != null &&
                     !_windowsPage.IsDisposed)
                 {
@@ -867,16 +440,6 @@ namespace UygulamaDeposu
                 {
                     _applicationsPage.ApplyTheme(dark);
                 }
-
-                lblThemeIcon.Text = dark ? "☾" : "☼";
-
-                lblThemeIcon.ForeColor = dark
-                    ? Color.FromArgb(166, 195, 255)
-                    : Color.FromArgb(205, 153, 40);
-
-                lblThemeTitle.Text = dark
-                    ? "Otomatik tema · Koyu"
-                    : "Otomatik tema · Açık";
             }
             finally
             {
@@ -885,34 +448,7 @@ namespace UygulamaDeposu
         }
 
         // =========================================
-        // WINDOWS TEMA BİLGİSİ
-        // =========================================
-
-        private bool IsWindowsDarkTheme()
-        {
-            try
-            {
-                using (RegistryKey key =
-                    Registry.CurrentUser.OpenSubKey(
-                        @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
-                {
-                    if (key == null)
-                        return false;
-
-                    object value =
-                        key.GetValue("AppsUseLightTheme", 1);
-
-                    return Convert.ToInt32(value) == 0;
-                }
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        // =========================================
-        // ANA FORM TEMASI
+        // KONTROL TEMALARI
         // =========================================
 
         private void ApplyThemeToControls(
@@ -1048,7 +584,7 @@ namespace UygulamaDeposu
         }
 
         // =========================================
-        // MENÜ BUTONU TASARIMI
+        // MENÜ BUTONU TEMASI
         // =========================================
 
         private void StyleNavigationButton(
@@ -1062,6 +598,7 @@ namespace UygulamaDeposu
                 return;
 
             button.FlatStyle = FlatStyle.Flat;
+
             button.FlatAppearance.BorderSize = 0;
 
             button.FlatAppearance.MouseOverBackColor =
@@ -1069,7 +606,8 @@ namespace UygulamaDeposu
                     ? ControlPaint.Light(accent, 0.08f)
                     : hoverColor;
 
-            button.FlatAppearance.MouseDownBackColor = accent;
+            button.FlatAppearance.MouseDownBackColor =
+                accent;
 
             button.BackColor = selected
                 ? accent
@@ -1087,7 +625,9 @@ namespace UygulamaDeposu
                     : FontStyle.Regular
             );
 
-            button.TextAlign = ContentAlignment.MiddleLeft;
+            button.TextAlign =
+                ContentAlignment.MiddleLeft;
+
             button.UseVisualStyleBackColor = false;
 
             button.Image = GetNavigationIcon(
@@ -1095,12 +635,14 @@ namespace UygulamaDeposu
                 selected
             );
 
-            button.ImageAlign = ContentAlignment.MiddleLeft;
+            button.ImageAlign =
+                ContentAlignment.MiddleLeft;
 
             button.TextImageRelation =
                 TextImageRelation.ImageBeforeText;
 
-            button.Padding = new Padding(12, 0, 4, 0);
+            button.Padding =
+                new Padding(12, 0, 4, 0);
         }
 
         // =========================================
@@ -1154,7 +696,7 @@ namespace UygulamaDeposu
         }
 
         // =========================================
-        // İŞLEM BUTONU TASARIMI
+        // İŞLEM BUTONU TEMASI
         // =========================================
 
         private void StyleActionButton(
@@ -1166,13 +708,14 @@ namespace UygulamaDeposu
                 return;
 
             button.FlatStyle = FlatStyle.Flat;
+
             button.FlatAppearance.BorderSize = 0;
 
             button.FlatAppearance.MouseOverBackColor =
-                ControlPaint.Light(backColor, 0.10F);
+                ControlPaint.Light(backColor, 0.10f);
 
             button.FlatAppearance.MouseDownBackColor =
-                ControlPaint.Dark(backColor, 0.08F);
+                ControlPaint.Dark(backColor, 0.08f);
 
             button.BackColor = backColor;
             button.ForeColor = foreColor;
@@ -1193,22 +736,16 @@ namespace UygulamaDeposu
 
             try
             {
-                BeginInvoke(
-                    (MethodInvoker)delegate
-                    {
-                        ApplySystemTheme();
-                    }
-                );
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    ApplySystemTheme();
+                });
             }
             catch (InvalidOperationException)
             {
-                // Form kapanırken gelen tema bildirimi yok sayılır.
+                // Form kapanırken gelen bildirim yok sayılır.
             }
         }
-
-        // =========================================
-        // WINDOWS MESAJLARI
-        // =========================================
 
         protected override void WndProc(ref Message m)
         {
@@ -1225,23 +762,21 @@ namespace UygulamaDeposu
                 {
                     try
                     {
-                        BeginInvoke(
-                            (MethodInvoker)delegate
-                            {
-                                ApplySystemTheme();
-                            }
-                        );
+                        BeginInvoke((MethodInvoker)delegate
+                        {
+                            ApplySystemTheme();
+                        });
                     }
                     catch (InvalidOperationException)
                     {
-                        // Form kapanırken gelen Windows tema bildirimi yok sayılır.
+                        // Form kapanırken gelen bildirim yok sayılır.
                     }
                 }
             }
         }
 
         // =========================================
-        // FORM KAPANIŞI
+        // FORM KAPATILIRKEN
         // =========================================
 
         protected override void OnFormClosed(
